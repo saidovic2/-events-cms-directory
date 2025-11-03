@@ -3,7 +3,7 @@
  * Plugin Name: Events CMS Directory
  * Plugin URI: https://github.com/saidovic2/events-cms-directory
  * Description: Display events from your Events CMS on WordPress pages using shortcodes and widgets
- * Version: 1.1.3
+ * Version: 1.1.4
  * Author: Saidovic
  * Author URI: https://firstindallas.com
  * License: GPL2
@@ -40,6 +40,10 @@ class EventsCMSDirectory {
         
         // Register widget
         add_action('widgets_init', array($this, 'register_widgets'));
+        
+        // Auto-update from GitHub
+        add_filter('pre_set_site_transient_update_plugins', array($this, 'check_for_updates'));
+        add_filter('plugins_api', array($this, 'plugin_info'), 10, 3);
     }
     
     /**
@@ -751,6 +755,98 @@ class EventsCMS_Upcoming_Events_Widget extends WP_Widget {
         });
         
         return array_slice($upcoming, 0, $limit);
+    }
+    
+    /**
+     * Check for plugin updates from GitHub
+     */
+    public function check_for_updates($transient) {
+        if (empty($transient->checked)) {
+            return $transient;
+        }
+        
+        $plugin_slug = plugin_basename(__FILE__);
+        
+        // Get latest release from GitHub
+        $github_data = $this->get_github_release();
+        
+        // Get current version
+        $plugin_data = get_plugin_data(__FILE__);
+        $current_version = $plugin_data['Version'];
+        
+        if ($github_data && version_compare($github_data['version'], $current_version, '>')) {
+            $transient->response[$plugin_slug] = (object) array(
+                'slug' => 'events-cms-directory',
+                'new_version' => $github_data['version'],
+                'package' => $github_data['download_url'],
+                'url' => 'https://github.com/saidovic2/events-cms-directory'
+            );
+        }
+        
+        return $transient;
+    }
+    
+    /**
+     * Get latest GitHub release
+     */
+    private function get_github_release() {
+        $transient_key = 'events_cms_github_release';
+        $cached = get_transient($transient_key);
+        
+        if ($cached !== false) {
+            return $cached;
+        }
+        
+        $url = 'https://api.github.com/repos/saidovic2/events-cms-directory/releases/latest';
+        $response = wp_remote_get($url, array('timeout' => 10));
+        
+        if (is_wp_error($response)) {
+            return false;
+        }
+        
+        $body = wp_remote_retrieve_body($response);
+        $data = json_decode($body, true);
+        
+        if (empty($data['tag_name'])) {
+            return false;
+        }
+        
+        $release_data = array(
+            'version' => ltrim($data['tag_name'], 'v'),
+            'download_url' => $data['zipball_url']
+        );
+        
+        // Cache for 12 hours
+        set_transient($transient_key, $release_data, 12 * HOUR_IN_SECONDS);
+        
+        return $release_data;
+    }
+    
+    /**
+     * Plugin information for update screen
+     */
+    public function plugin_info($false, $action, $args) {
+        if ($action !== 'plugin_information' || $args->slug !== 'events-cms-directory') {
+            return $false;
+        }
+        
+        $github_data = $this->get_github_release();
+        
+        if (!$github_data) {
+            return $false;
+        }
+        
+        return (object) array(
+            'name' => 'Events CMS Directory',
+            'slug' => 'events-cms-directory',
+            'version' => $github_data['version'],
+            'author' => 'Saidovic',
+            'homepage' => 'https://github.com/saidovic2/events-cms-directory',
+            'download_link' => $github_data['download_url'],
+            'sections' => array(
+                'description' => 'Display events from your Events CMS on WordPress pages using shortcodes and widgets'
+            )
+        );
     }
 }
 
